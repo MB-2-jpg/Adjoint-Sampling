@@ -1,0 +1,203 @@
+% Adjoint Sampling: title page and five slides, about six minutes. Compile twice with pdflatex; no external file is needed.
+% To print the speaker notes, uncomment the next-but-one line.
+\documentclass[aspectratio=169,10pt]{beamer}
+%\setbeameroption{show notes}
+\usepackage[T1]{fontenc}\usepackage[utf8]{inputenc}\usepackage{lmodern,microtype}
+\usepackage{amsmath,amssymb,booktabs,pgfplots}\pgfplotsset{compat=1.17}
+\usepgfplotslibrary{fillbetween}\usetikzlibrary{arrows.meta}
+\definecolor{ref}{HTML}{6B7280}\definecolor{learned}{HTML}{0B7285}\definecolor{ideal}{HTML}{B4532A}\definecolor{ink}{HTML}{1F2937}
+\usefonttheme[onlymath]{serif}\setbeamertemplate{navigation symbols}{}
+\definecolor{main}{HTML}{0B7285} % theme colour: change it here
+\usetheme{Madrid}\usecolortheme[named=main]{structure}
+\setbeamersize{text margin left=8mm,text margin right=8mm}
+\title[Adjoint Sampling]{Adjoint Sampling}
+\author[M. Boudouh, R. Ouzane]{Mohamed Boudouh \and Réda Ouzane}
+\institute[MVA]{Master MVA}
+\date{\today}
+\newcommand{\Pp}{\mathbb P}\newcommand{\KL}{\mathrm{KL}}\newcommand{\dd}{\mathrm d}\newcommand{\E}{\mathbb E}
+\newcommand{\src}[1]{{\footnotesize\color{ref}#1}}
+\pgfplotsset{every axis/.append style={axis lines=left,tick label style={font=\footnotesize},label style={font=\footnotesize},line width=.5pt}}
+\begin{document}
+
+\begin{frame}
+\titlepage
+\begin{center}\footnotesize Based on: A. Havens et al., \emph{Adjoint Sampling: Highly Scalable Diffusion Samplers\\via Adjoint Matching}, arXiv:2504.11713, 2025.\end{center}
+\end{frame}
+
+\begin{frame}{Sampling as a Path-Space Control Problem}
+\textbf{Goal:} sample $\pi=e^{-U}/Z$ on $\mathbb R^d$, knowing $U$ and $\nabla U$ but not $Z$.\\
+\textbf{Idea:} start at $X_0=0$ and learn a drift that brings $X_1$ to $\pi$.
+\medskip
+\begin{center}\renewcommand{\arraystretch}{1.35}\begin{tabular}{@{}lll@{}}\toprule
+Path law&Construction&Law of the endpoint $X_1$\\\midrule
+\color{ref}Base $\Pp$&$\dd X_t=\sigma\,\dd B_t$&$p_1=\mathcal N(0,\sigma^2\mathrm I)$\\
+\color{learned}Controlled $\Pp^u$&$\dd X_t=\sigma u_\theta(X_t,t)\,\dd t+\sigma\,\dd B_t$&$p_1^u$, no formula\\
+\color{ideal}Target $\Pp^*$&draw $X_1\sim\pi$, then a bridge from $0$ to $X_1$&$\pi$\\\bottomrule
+\end{tabular}\end{center}
+\[\frac{\dd\Pp^*}{\dd\Pp}=\frac{\pi(X_1)}{p_1(X_1)}=\frac{e^{-g(X_1)}}{Z},\quad g=\log p_1+U,\qquad\qquad\min_u\ \KL(\Pp^u\,\|\,\Pp^*)\]
+\note{70 s. The third row defines the ideal law. We cannot run it, because drawing its endpoint is the problem itself. We train the second row to reproduce it. Given the endpoint, base and target laws have the same paths, so their ratio depends on $X_1$ only.}
+\end{frame}
+
+\begin{frame}{Adjoint Matching with Reciprocal Projection}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{.53\textwidth}
+\textbf{The optimal control is a regression function}
+\[u^*(x,t)=-\sigma\,\E^*[\nabla g(X_1)\mid X_t=x]\]
+\textbf{Training}
+\begin{enumerate}\setlength{\itemsep}{3pt}
+\item Simulate paths with the current $u_\theta$. Keep $X_1$ and $G=\nabla g(X_1)$ in a buffer.
+\item Redraw an intermediate point from the bridge:
+\[\widetilde X_t=tX_1+\sigma\sqrt{t(1-t)}\,\varepsilon\]
+\item Take SGD steps on $\frac12\big|u_\theta(\widetilde X_t,t)+\sigma G\big|^2$.
+\end{enumerate}
+Here $G=\nabla U(X_1)-X_1/\sigma^2$ is computed \textbf{once} per endpoint.
+\end{column}
+\begin{column}{.44\textwidth}\centering
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=5.6cm,xmin=0,xmax=1.12,ymin=-1.1,ymax=2.6,xtick={0,1},ytick=\empty,xlabel={time $t$},axis y line=none,clip=false]
+\addplot[name path=a,draw=none,domain=0:1,samples=60]{1.6*x+1.5*sqrt(x*(1-x))};
+\addplot[name path=b,draw=none,domain=0:1,samples=60]{1.6*x-1.5*sqrt(x*(1-x))};
+\addplot[ref!18] fill between[of=a and b];
+\addplot[ref,dashed,domain=0:1]{1.6*x};
+\addplot[only marks,mark=*,ref] coordinates{(0,0)};
+\addplot[only marks,mark=*,mark size=3pt,ideal] coordinates{(1,1.6)};
+\addplot[only marks,mark=*,mark size=2.4pt,learned] coordinates{(.25,.95)(.55,.35)(.8,1.65)};
+\node[font=\footnotesize,ideal,above right] at (axis cs:.95,1.75){$(X_1,G)$};
+\draw[learned,-{Stealth[length=4pt]},thin,shorten >=3pt,shorten <=4pt](axis cs:1,1.6)--(axis cs:.25,.95);
+\draw[learned,-{Stealth[length=4pt]},thin,shorten >=3pt,shorten <=4pt](axis cs:1,1.6)--(axis cs:.55,.35);
+\draw[learned,-{Stealth[length=4pt]},thin,shorten >=3pt,shorten <=4pt](axis cs:1,1.6)--(axis cs:.8,1.65);
+\node[font=\footnotesize,learned,above] at (axis cs:.25,1.05){$t=0.25$};
+\node[font=\footnotesize,learned,below] at (axis cs:.55,.25){$t=0.55$};
+\node[font=\footnotesize,learned,above] at (axis cs:.72,1.78){$t=0.8$};
+\end{axis}\end{tikzpicture}\\
+{\footnotesize Three pairs, one label $-\sigma G$. The points are independent draws, not one trajectory.}
+\end{column}\end{columns}
+\note{105 s. The conditional expectation is under the ideal law, which we cannot sample, so we use the current sampler instead. If this procedure stops moving, and the control is unchanged by the bridge projection, it is at the optimum. Convergence is not guaranteed. With 100 Euler steps, 20 updates from one endpoint cost 100 simulation steps instead of 2000. Redrawing from the bridge changes the training law, but the projection can only decrease the KL.}
+\end{frame}
+
+\begin{frame}{Independence Metropolis--Hastings Sampler}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{.5\textwidth}
+Propose $Y\sim p_1$, independently of the current state $X$. Accept with probability
+\[1\wedge\frac{w(Y)}{w(X)},\qquad w=e^{-g}\propto\frac{\pi}{p_1}\]
+The same factor reweights \emph{paths} in the control problem and \emph{endpoints} here. No training, no gradient.
+\medskip
+\begin{center}\small\begin{tabular}{@{}lcc@{}}\toprule
+Modes at $\pm3$&$\sigma=1$&$\sigma=3$\\\midrule
+Acceptance rate&$2.6\%$&$27\%$\\
+ESS$/n$ of the weights $w$&$0.7\%$&$29\%$\\\bottomrule\end{tabular}\end{center}
+Everything depends on the overlap of $p_1$ and $\pi$.\\[2pt]
+\src{ESS: $(\sum w_i)^2/\sum w_i^2$, from $n=8192$ draws, 5 seeds.}
+\end{column}
+\begin{column}{.47\textwidth}\centering
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=5.6cm,xmin=-5,xmax=5,ymin=-.12,ymax=.52,ytick=\empty,axis y line=none,xlabel={$x$},clip=false]
+\addplot[ideal,fill=ideal!15,domain=-5:5,samples=161]{.7*exp(-(x+3)^2/.72)/1.504+.3*exp(-(x-3)^2/.72)/1.504};
+\addplot[ref,thick,domain=-5:5,samples=101]{exp(-x^2/2)/2.5066};
+\addplot[only marks,mark=*,mark size=3.90pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-2.83,-.05)};
+\addplot[only marks,mark=*,mark size=2.40pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-2.56,-.05)};
+\addplot[only marks,mark=*,mark size=0.75pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-2.02,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-1.67,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-1.06,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.96,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.89,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.87,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.67,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.57,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.51,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.45,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.39,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.35,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.29,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.28,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.27,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.24,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.24,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.23,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.22,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.20,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(-0.18,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(0.02,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(0.09,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(0.23,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(0.42,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(0.48,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(0.54,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(0.55,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(0.58,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(0.67,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(0.88,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(0.96,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(1.00,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(1.02,-.05)};
+\addplot[only marks,mark=*,mark size=0.30pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(1.55,-.05)};
+\addplot[only marks,mark=*,mark size=0.40pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(1.94,-.05)};
+\addplot[only marks,mark=*,mark size=0.55pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(2.04,-.05)};
+\addplot[only marks,mark=*,mark size=5.20pt,ideal,fill opacity=.45,draw opacity=.8] coordinates {(3.32,-.05)};
+\node[ref,font=\footnotesize] at (axis cs:.9,.44){proposal $p_1=\mathcal N(0,1)$};
+\node[ideal,font=\footnotesize] at (axis cs:-3.3,.51){target $\pi$};
+\end{axis}\end{tikzpicture}\\
+{\footnotesize 40 proposals, disc area $\propto w$. One of them carries 55\% of the total weight.}
+\end{column}\end{columns}
+\note{60 s. This is the closest classical relative of Adjoint Sampling. Used with weights instead of accept-reject, the same ratio gives importance sampling. A learned drift can be seen as a way to build a better proposal than a fixed Gaussian: the weights $\dd\Pp^*/\dd\Pp^u$ on paths then play the role of $w$.}
+\end{frame}
+
+\begin{frame}{Random-Walk Metropolis}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{.43\textwidth}
+Propose $Y=X_k+s\,\varepsilon$ and accept with probability
+\[1\wedge\exp\big(U(X_k)-U(Y)\big).\]
+If rejected, $X_{k+1}=X_k$.
+\medskip
+\begin{itemize}\setlength{\itemsep}{4pt}
+\item Needs $U$ only. The invariant law is exactly $\pi$.
+\item Moves are local: over 8 chains of 1024 states, we counted only \textbf{0 to 3} mode changes per seed (5 seeds).
+\item The estimated mode weights then reflect which side each chain fell on first, not $\pi$.
+\end{itemize}
+\end{column}
+\begin{column}{.54\textwidth}\centering
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=5.9cm,xmin=0,xmax=300,ymin=-6.2,ymax=6.2,ytick={-3,0,3},xlabel={iteration (after burn-in)},ylabel={state}]
+\fill[ideal!12](axis cs:0,-3.6)rectangle(axis cs:300,-2.4);\fill[ideal!12](axis cs:0,2.4)rectangle(axis cs:300,3.6);
+\addplot[learned,line width=.7pt] coordinates{(0,-2.65)(2,-3.59)(4,-2.59)(6,-1.84)(8,-1.84)(10,-2.03)(12,-2.22)(14,-2.63)(16,-2.63)(18,-2.63)(20,-2.80)(22,-3.37)(24,-3.50)(26,-3.50)(28,-3.15)(30,-3.15)(32,-2.23)(34,-2.87)(36,-3.19)(38,-3.64)(40,-2.89)(42,-2.26)(44,-2.43)(46,-2.95)(48,-2.95)(50,-2.95)(52,-3.24)(54,-2.13)(56,-2.32)(58,-3.20)(60,-3.20)(62,-2.66)(64,-2.04)(66,-3.29)(68,-3.29)(70,-2.91)(72,-2.12)(74,-2.12)(76,-2.16)(78,-3.13)(80,-2.55)(82,-2.93)(84,-2.37)(86,-2.19)(88,-2.68)(90,-3.01)(92,-2.18)(94,-2.80)(96,-2.02)(98,-2.36)(100,-3.48)(102,-2.68)(104,-3.09)(106,-3.50)(108,-3.25)(110,-2.77)(112,-2.13)(114,-1.68)(116,-1.83)(118,-1.68)(120,-1.68)(122,-1.59)(124,-1.64)(126,-3.46)(128,-2.19)(130,-2.64)(132,-3.09)(134,-2.54)(136,-3.53)(138,-2.31)(140,-3.19)(142,-3.45)(144,-3.50)(146,-2.78)(148,-2.78)(150,-3.13)(152,-2.84)(154,-3.44)(156,-3.14)(158,-3.07)(160,-3.71)(162,-2.62)(164,-2.93)(166,-2.93)(168,-2.88)(170,-3.32)(172,-4.18)(174,-4.16)(176,-4.16)(178,-3.93)(180,-4.13)(182,-3.69)(184,-3.69)(186,-3.69)(188,-3.10)(190,-3.89)(192,-3.16)(194,-2.92)(196,-3.20)(198,-3.20)(200,-3.20)(202,-3.20)(204,-3.19)(206,-3.05)(208,-2.82)(210,-2.85)(212,-2.85)(214,-2.85)(216,-2.35)(218,-3.82)(220,-3.55)(222,-2.95)(224,-2.95)(226,-2.46)(228,-2.55)(230,-3.78)(232,-2.78)(234,-3.35)(236,-3.35)(238,-3.10)(240,-3.05)(242,-3.05)(244,-3.05)(246,-3.09)(248,-1.79)(250,-1.79)(252,-3.13)(254,-3.04)(256,-3.65)(258,-1.77)(260,-1.88)(262,-1.88)(264,-2.56)(266,-2.93)(268,-3.32)(270,-3.10)(272,-2.31)(274,-2.31)(276,-3.21)(278,-3.67)(280,-2.82)(282,-3.35)(284,-3.81)(286,-3.95)(288,-3.88)(290,-3.91)(292,-3.91)(294,-4.52)(296,-4.52)(298,-2.57)};
+\addplot[ref,line width=.7pt] coordinates{(0,2.59)(2,3.90)(4,3.15)(6,3.35)(8,3.35)(10,2.53)(12,2.53)(14,2.36)(16,3.44)(18,3.76)(20,2.14)(22,3.59)(24,3.59)(26,3.28)(28,2.38)(30,1.88)(32,2.58)(34,3.85)(36,3.25)(38,3.65)(40,3.65)(42,3.10)(44,3.10)(46,3.10)(48,3.10)(50,3.34)(52,2.44)(54,3.02)(56,2.93)(58,4.77)(60,4.56)(62,4.56)(64,4.72)(66,4.34)(68,3.92)(70,1.81)(72,1.81)(74,3.14)(76,2.17)(78,2.21)(80,2.53)(82,2.53)(84,2.80)(86,2.88)(88,3.30)(90,3.34)(92,3.44)(94,3.44)(96,3.03)(98,2.70)(100,3.21)(102,2.05)(104,2.22)(106,3.16)(108,3.16)(110,3.42)(112,3.18)(114,2.14)(116,2.18)(118,3.06)(120,3.06)(122,2.65)(124,3.04)(126,1.22)(128,1.43)(130,2.16)(132,3.20)(134,2.13)(136,2.37)(138,2.89)(140,3.57)(142,3.22)(144,3.45)(146,3.45)(148,3.45)(150,3.45)(152,3.45)(154,3.44)(156,3.44)(158,4.02)(160,2.46)(162,3.95)(164,3.95)(166,2.98)(168,1.89)(170,2.75)(172,2.21)(174,2.64)(176,2.04)(178,2.04)(180,2.41)(182,3.29)(184,2.01)(186,2.32)(188,2.59)(190,2.59)(192,3.65)(194,2.11)(196,2.95)(198,2.91)(200,3.00)(202,3.39)(204,2.53)(206,1.82)(208,2.37)(210,2.37)(212,2.15)(214,2.94)(216,2.94)(218,2.45)(220,3.32)(222,3.23)(224,3.49)(226,2.83)(228,2.83)(230,2.68)(232,2.93)(234,3.40)(236,1.96)(238,1.96)(240,2.78)(242,3.02)(244,3.22)(246,2.55)(248,2.15)(250,2.30)(252,2.47)(254,2.65)(256,2.65)(258,2.65)(260,2.65)(262,2.65)(264,2.31)(266,2.24)(268,2.12)(270,3.16)(272,2.42)(274,2.42)(276,2.42)(278,3.56)(280,3.85)(282,4.02)(284,3.26)(286,3.54)(288,3.02)(290,2.40)(292,3.62)(294,2.56)(296,2.56)(298,3.58)};
+\node[font=\footnotesize,ideal,anchor=west] at (axis cs:4,-5.5){mode of weight 0.7};
+\node[font=\footnotesize,ideal,anchor=west] at (axis cs:4,5.5){mode of weight 0.3};
+\end{axis}\end{tikzpicture}\\
+{\footnotesize Two of the 8 chains, all started at $0$, step $s=1$.}
+\end{column}\end{columns}
+\note{60 s. A trained sampler gives independent endpoints in parallel, but from its learned, discretised law, with no accept-reject correction: it trades exactness for independence. Metropolis makes the opposite trade.}
+\end{frame}
+
+\begin{frame}{Numerical Comparison on a Bimodal Target}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{.5\textwidth}\centering
+{\footnotesize\textbf{Mass found in the right mode} (5 seeds)}\\
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=4.35cm,xmin=-.04,xmax=1.04,ymin=.5,ymax=6,ytick={1,2,3,4,5},yticklabels={{Adjoint, $\sigma=3$},{Adjoint, $\sigma=1$},{Random walk},{Indep., $\sigma=1$},{Indep., $\sigma=3$}},xtick={0,.3,.6,1},axis y line=left,y axis line style={draw=none},ytick style={draw=none}]
+\draw[ideal,thick](axis cs:.3,.5)--(axis cs:.3,5.9);
+\addplot[only marks,mark=*,learned,fill opacity=.6] coordinates{(0,1)(0,1.12)(1,1)(0,.88)(.001,1.24)(.142,2)(.154,2.1)(.466,2)(.124,1.9)(.36,2)};
+\addplot[only marks,mark=*,ref,fill opacity=.6] coordinates{(.797,3)(.625,3)(.5,3)(.375,3)(.422,3)(.196,4)(.27,4)(.213,4.1)(.303,4)(.205,3.9)(.295,5)(.293,5.1)(.286,4.9)(.306,5)(.307,5.1)};
+\node[ideal,font=\footnotesize,anchor=west] at (axis cs:.31,5.7){truth $0.3$};
+\end{axis}\end{tikzpicture}
+\end{column}
+\begin{column}{.48\textwidth}\centering
+{\footnotesize\textbf{Error $W_1$ against total time}, training included}\\
+\begin{tikzpicture}
+\begin{loglogaxis}[width=\linewidth,height=4.35cm,xmin=.015,xmax=6,ymin=.025,ymax=6,xlabel={seconds, one CPU thread},log ticks with fixed point,xtick={.03,.1,.3,1,3},ytick={.03,.1,.3,1,3},error bars/y dir=both,error bars/y explicit,clip=false]
+\addplot[ref,thick,mark=*] coordinates{(0.026,0.172) += (0,0.451) -= (0,0.077) (0.036,0.155) += (0,0.090) -= (0,0.098) (0.068,0.054) += (0,0.041) -= (0,0.015)};
+\addplot[ref,thick,dashed,mark=square*,mark options=solid] coordinates{(0.024,1.370) += (0,2.248) -= (0,1.017) (0.031,1.236) += (0,2.263) -= (0,0.958) (0.066,1.222) += (0,1.779) -= (0,0.755)};
+\addplot[learned,thick,mark=*] coordinates{(2.326,0.936) += (0,0.111) -= (0,0.691) (2.342,0.866) += (0,0.185) -= (0,0.552) (2.427,0.948) += (0,0.122) -= (0,0.573)};
+\node[font=\footnotesize,ref,anchor=west] at (axis cs:.08,.054){independence, $\sigma=3$};
+\node[font=\footnotesize,ref,anchor=west] at (axis cs:.08,1.3){random walk};
+\node[font=\footnotesize,learned,anchor=south] at (axis cs:1.7,1.35){Adjoint, $\sigma=1$};
+\end{loglogaxis}\end{tikzpicture}
+\end{column}\end{columns}
+{\small Mode weights are set by the first rounds and not repaired: inside a well, $\nabla U$ barely depends on the weight of that well. A larger $\sigma$ made it worse. On the easy target ($\pm0.8$, $\sigma=1$), Adjoint Sampling works: $W_1=0.031$, like the random walk.}
+\smallskip
+
+\textbf{Rule:} use the cheapest method that reaches the accuracy you need. Training can only pay when simple proposals fail, $\nabla U$ is expensive, and many draws are needed.\\[1pt]
+\src{Target $0.7\,\mathcal N(-3,0.6^2)+0.3\,\mathcal N(3,0.6^2)$. Left: 8192 draws. Right: median and range, 512 to 8192 draws.}
+\note{65 s. This test cannot say anything about high dimension, where a Gaussian proposal almost never lands in a good region. The paper's targets have dimension 39 and 165. Protocol: network with two hidden layers of 64 units, 50 Euler steps, 100 rounds of 128 endpoints, 20 updates per round, buffer of 4096; 8 chains with 500 burn-in steps. An exact sampler would have $W_1$ about 0.03 at 8192 draws.}
+\end{frame}
+\end{document}
